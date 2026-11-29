@@ -111,34 +111,86 @@ def integrity(pid: int) -> str:
         KERNEL32.CloseHandle(h)
 
 
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD),
+                ("time", wt.DWORD), ("dwExtraInfo", ctypes.POINTER(wt.ULONG))]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", _KEYBDINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wt.DWORD), ("u", _INPUTUNION)]
+
+
+def _tap_key(vk: int):
+    """Send a harmless key press; being the last input sender grants us the
+    right to call SetForegroundWindow from a background process."""
+    inp = _INPUT()
+    inp.type = 1  # INPUT_KEYBOARD
+    inp.ki.wVk = vk
+    inp.ki.wScan = USER32.MapVirtualKeyW(vk, 0)
+    inp.ki.dwFlags = 0
+    USER32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+    inp.ki.dwFlags = 2  # KEYEVENTF_KEYUP
+    USER32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+
+
 def focus_window(hwnd) -> bool:
-    """Bring hwnd to the foreground; returns True when it actually owns focus."""
-    if USER32.GetForegroundWindow() == hwnd:
+    """Bring hwnd to the foreground; returns True when it really owns focus."""
+    u = USER32
+    if u.GetForegroundWindow() == hwnd:
         return True
-    if USER32.SetForegroundWindow(hwnd) and USER32.GetForegroundWindow() == hwnd:
-        return True
-    # AttachThreadInput: share the foreground thread's input queue, then focus.
     try:
-        fg = USER32.GetForegroundWindow()
-        ft = USER32.GetWindowThreadProcessId(fg, None)
-        ct = KERNEL32.GetCurrentThreadId()
-        if ft and ft != ct and USER32.AttachThreadInput(ft, ct, True):
-            USER32.BringWindowToTop(hwnd)
-            USER32.SetForegroundWindow(hwnd)
-            USER32.SetFocus(hwnd)
-            USER32.AttachThreadInput(ft, ct, False)
-        if USER32.GetForegroundWindow() == hwnd:
+        if u.IsIconic(hwnd):
+            u.ShowWindow(hwnd, 9)  # SW_RESTORE
+    except Exception:
+        pass
+
+    # SwitchToThisWindow still works from a background process (plain
+    # SetForegroundWindow is blocked by the foreground lock).
+    try:
+        u.SwitchToThisWindow(hwnd, True)
+    except Exception:
+        pass
+    if u.GetForegroundWindow() == hwnd:
+        return True
+
+    # Make ourselves the last input process, then try both APIs again.
+    try:
+        _tap_key(0x87)  # VK_F24
+    except Exception:
+        pass
+    try:
+        u.SwitchToThisWindow(hwnd, True)
+    except Exception:
+        pass
+    if u.GetForegroundWindow() == hwnd:
+        return True
+    if u.SetForegroundWindow(hwnd) and u.GetForegroundWindow() == hwnd:
+        return True
+
+    # Queue-attach fallback.
+    fg = u.GetForegroundWindow()
+    ft = u.GetWindowThreadProcessId(fg, None)
+    ct = KERNEL32.GetCurrentThreadId()
+    for attach_first, attach_second in ((ct, ft), (ft, ct)):
+        if not ft or ft == ct:
+            break
+        try:
+            if not u.AttachThreadInput(attach_first, attach_second, True):
+                continue
+            u.BringWindowToTop(hwnd)
+            u.SetForegroundWindow(hwnd)
+            u.SetFocus(hwnd)
+            u.AttachThreadInput(attach_first, attach_second, False)
+        except Exception:
+            pass
+        if u.GetForegroundWindow() == hwnd:
             return True
-    except Exception:
-        pass
-    # Alt tap releases the foreground lock on most Windows versions.
-    try:
-        USER32.keybd_event(0x12, 0, 0, 0)
-        USER32.keybd_event(0x12, 0, 2, 0)
-        USER32.SetForegroundWindow(hwnd)
-    except Exception:
-        pass
-    return USER32.GetForegroundWindow() == hwnd
+    return u.GetForegroundWindow() == hwnd
 
 
 class GameGrabber:
@@ -213,7 +265,12 @@ def main():
         if ident == 1:
             armed = not armed
             if armed:
-                ok = focus_window(gb.hwnd)
+                ok = False
+                for _attempt in range(3):
+                    ok = focus_window(gb.hwnd)
+                    if ok:
+                        break
+                    time.sleep(0.15)
                 USER32.SetWindowPos(gb.hwnd, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
                 if USER32.GetForegroundWindow() != gb.hwnd:
                     ok = focus_window(gb.hwnd)
