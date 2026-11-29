@@ -68,7 +68,16 @@ def build_pac(entries, string_size, unknown=1):
     return bytes(out)
 
 
+COLORS = {"green": (0, 255, 0), "magenta": (255, 0, 255), "cyan": (0, 255, 255)}
+
+
 def main():
+    name = sys.argv[1] if len(sys.argv) > 1 else "green"
+    color = COLORS.get(name)
+    if color is None and len(name) == 6:
+        color = tuple(int(name[i:i + 2], 16) for i in (0, 2, 4))
+    if color is None:
+        sys.exit(f"unknown color {name}; use green|magenta|cyan|RRGGBB")
     os.makedirs(WORK, exist_ok=True)
     os.makedirs(BACKUP, exist_ok=True)
     for f in ("bg_training_2.pac", "bg_training_2_img.pac", "bg_training_2_vtx.pac"):
@@ -83,11 +92,13 @@ def main():
     changed = 0
     for e in entries:
         if e["name"].lower().endswith(".dds") and len(e["data"]) > 128:
-            e["data"] = solid_dds(e["data"])
+            e["data"] = solid_dds(e["data"], color)
             changed += 1
     pac = build_pac(entries, string_size, unknown)
     payload = b"DFASFPAC" + struct.pack("<II", len(pac), len(zlib.compress(pac, 9))) + zlib.compress(pac, 9)
-    out = os.path.join(WORK, PAC)
+    fname = "bg_training_2_img.pac" if name == "green" else f"bg_training_2_img_{name}.pac"
+    out = os.path.join(ROOT, "stage_mod", fname)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, "wb").write(payload)
     print(f"built {out}: {len(payload)} bytes, {changed} textures, entries={len(entries)}")
     # self check
