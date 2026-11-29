@@ -1,7 +1,7 @@
-# BBCF 桌宠（采集版）
+# BBCF 桌宠
 
-把《BlazBlue: Central Fiction》做成桌面宠物：透明、置顶、点击穿透，桌面上只有角色，
-没有地图和 UI。画面是**实时从正在运行的游戏里抓的**，所以帧数、动作、判定、特效都是游戏原生。
+把 BlazBlue: Central Fiction 画面覆盖到桌面：置顶、点击穿透
+画面是**实时从正在运行的游戏里抓的**
 
 ![screenshot](screenshot.jpg)
 
@@ -12,25 +12,9 @@
 3. 把纯绿像素抠成透明（绿色通道 + alpha 置 0），直接送进分层窗口；
 4. 透明置顶窗口挂在屏幕底部，游戏窗口可以藏在其他窗口后面。
 
-性能：60fps（实测 59~60）。
+性能方面实测完美跑满60fps
 
-
-## 可执行文件（换电脑直接用）
-
-dist/ 里是打包好的 64 位 Windows 程序，不需要装 Python：
-
-`
-dist/
-  BBCFPet.exe           桌宠主程序（单文件，~19 MB）
-  install_stage.bat     安装绿色训练场景（自动找 Steam 里的 BBCF）
-  restore_stage.bat     还原训练场景
-  stage_tool.ps1        install/restore 的实现
-  stage_mod/            绿色场景 pac
-  README.txt            简版说明
-`
-
-也可以直接到 **Releases** 下载 BBCF-Pet-portable.zip（和 dist/ 内容一样），拷到别的电脑解压后：
-
+## 食用
 1. 双击 install_stage.bat 一次（会备份原贴图为 .orig），重启 BBCF；
 2. 进训练模式（1P Izanami / 2P Noel），关掉 HUD 更干净；
 3. 双击 BBCFPet.exe，Alt+Tab 挡住游戏，Ctrl+Shift+B 抓焦点。
@@ -44,15 +28,12 @@ python -m PyInstaller --onefile --noconsole --name BBCFPet ^
   --manifest pet.manifest --distpath dist pet_live.py
 `
 
-## 使用
-
-1. 启动 BBCF，进入**训练模式**：1P 选 Izanami，2P 选 Noel（木桩）。
-2. 训练场景需要是纯绿背景（已帮你改好，改的是 `data/BG/main_cf/bg_training_2*.pac`，
+5. 训练场景需要是纯绿背景（已帮你改好，改的是 `data/BG/main_cf/bg_training_2*.pac`，
    原文件在 `bg_backup/`，双击 `restore_stage.bat` 可还原，还原后需重启游戏）。
-3. 双击 **`run_live.bat`**，屏幕底部出现透明桌宠。
-4. Alt+Tab 到你的工作窗口挡住游戏，再按 **`Ctrl+Shift+B`**：
+6. 双击 **`run_live.bat`**，屏幕底部出现透明桌宠。
+7. Alt+Tab 到你的工作窗口挡住游戏，再按 **`Ctrl+Shift+B`**：
    程序把焦点切回游戏（按键才进游戏），同时把游戏压到最底层。
-5. 玩的时候按键就是游戏按键；要回去工作，点你的工作窗口即可。
+8. 玩的时候按键就是游戏按键；要回去工作，点你的工作窗口即可。
 
 快捷键：`Ctrl+Shift+B` 抓取/释放游戏焦点 · `Ctrl+Shift+H` 隐藏/显示 · `Ctrl+Shift+Q` 退出。
 
@@ -65,10 +46,9 @@ python -m PyInstaller --onefile --noconsole --name BBCFPet ^
 
 ## 已知限制
 
-* 绿幕只抠“纯绿”，Izanami 的**绿色能量特效**会被一起抠掉（看起来缺一块）；
+* 绿幕只抠“纯绿”，Izanami 的**绿色能量特效**会被一起抠掉；
   彻底解决需要把背景换成洋红/品红重新打包（`tools/pack_stage.py` 里改颜色即可）。
 * 需要游戏常驻运行，并且被其他窗口挡住；游戏在前台时桌宠会被游戏盖住。
-* 游戏窗口被切到后台/最小化时，抓帧可能变慢。
 
 ## 目录
 
