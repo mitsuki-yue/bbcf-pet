@@ -3,7 +3,7 @@
 把 BlazBlue: Central Fiction 画面覆盖到桌面：置顶、点击穿透
 画面是**实时从正在运行的游戏里抓的**
 
-![screenshot](screenshot.jpg)
+![screenshot](screenshot.png)
 
 ## 原理
 
