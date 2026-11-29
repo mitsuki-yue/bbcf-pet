@@ -216,6 +216,7 @@ def main():
     ov.on_hotkey = toggle
 
     fps_t, fps_n = time.perf_counter(), 0
+    d = np.empty((gb.oh, gb.ow), np.int16)
     prev = {}
     frame_dt = 1.0 / TARGET_FPS
     next_t = time.perf_counter()
@@ -232,12 +233,21 @@ def main():
                 prev[ident] = down
 
         arr = gb.grab()  # BGRA view, reused buffer
+        # Unmix the solid green backdrop instead of a binary key:
+        #   pixel = alpha*fg + (1-alpha)*(0,255,0)
+        # greenness d = G - max(R,B) gives (1-alpha)*255, so
+        #   alpha = 255 - d,  premultiplied fg = pixel - (1-alpha)*(0,255,0)
+        # which removes green spill from edges and shadows (they get their
+        # true colour back instead of staying green).
+        b = arr[:, :, 0]
         g = arr[:, :, 1]
-        green = (g > 190) & (arr[:, :, 0] < 80) & (arr[:, :, 2] < 80)
-        g[green] = 0
-        al = arr[:, :, 3]
-        al[:] = 255
-        al[green] = 0
+        r = arr[:, :, 2]
+        np.subtract(g, np.maximum(r, b), out=d, casting="unsafe")
+        np.clip(d, 0, 255, out=d)
+        np.subtract(255, d, out=arr[:, :, 3], casting="unsafe")
+        np.subtract(g, d, out=d, casting="unsafe")
+        np.clip(d, 0, 255, out=d)
+        np.copyto(arr[:, :, 1], d, casting="unsafe")
         if HUD_MASK:
             arr[: int(gb.oh * 0.26)] = 0
             arr[int(gb.oh * 0.96):] = 0
