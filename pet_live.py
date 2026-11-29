@@ -216,7 +216,7 @@ def main():
     ov.on_hotkey = toggle
 
     fps_t, fps_n = time.perf_counter(), 0
-    d = np.empty((gb.oh, gb.ow), np.int16)
+    d = np.empty((gb.oh, gb.ow), np.uint8)
     prev = {}
     frame_dt = 1.0 / TARGET_FPS
     next_t = time.perf_counter()
@@ -242,12 +242,11 @@ def main():
         b = arr[:, :, 0]
         g = arr[:, :, 1]
         r = arr[:, :, 2]
-        np.subtract(g, np.maximum(r, b), out=d, casting="unsafe")
-        np.clip(d, 0, 255, out=d)
-        np.subtract(255, d, out=arr[:, :, 3], casting="unsafe")
-        np.subtract(g, d, out=d, casting="unsafe")
-        np.clip(d, 0, 255, out=d)
-        np.copyto(arr[:, :, 1], d, casting="unsafe")
+        mx = np.maximum(r, b)
+        # d = max(G - max(R,B), 0) in uint8 (no signed math, no wraparound)
+        np.subtract(np.maximum(g, mx), mx, out=d)
+        np.subtract(255, d, out=arr[:, :, 3])   # alpha
+        np.minimum(g, mx, out=arr[:, :, 1])     # unpremultiplied green = max(R,B)
         if HUD_MASK:
             arr[: int(gb.oh * 0.26)] = 0
             arr[int(gb.oh * 0.96):] = 0
