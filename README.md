@@ -94,3 +94,20 @@ bbcf-pet/
   - 程序目录下会写 pet_log.txt，里面有 hotkeys registered=True/False 和 rm=... focus=... fg=... 记录，
     可以把最后几行发给我定位；
   - 如果日志里 ocus=False，基本就是权限不一致（见第一条）。
+
+### 背景颜色变体（绿 / 洋红 / 青）
+
+默认绿底。想比较不同底色（stage_mod/ 里已经带了三种 pac）：
+
+| 底色 | 安装 | 启动 | 特点 |
+| --- | --- | --- | --- |
+| 绿 | install_stage.bat | 直接双击 BBCFPet.exe | 默认；绿色特效会被解混成灰色 |
+| 洋红 | install_magenta.bat | 
+un_magenta.bat | 紫色/紫罗兰色会被抠掉一部分（Izanami 慎用） |
+| 青 | install_cyan.bat | 
+un_cyan.bat | 绿色特效保留最好，对紫色/红色安全 |
+
+装完都要**重启 BBCF** 才生效。程序用环境变量 PET_KEY=green|magenta|cyan 选择对应的抠像公式，
+
+un_*.bat 里已经设置好；直接双击 BBCFPet.exe 默认是 green。
+
