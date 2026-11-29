@@ -39,6 +39,7 @@ SCALE = 0.5          # 2560x1440 -> 1280x720
 TARGET_FPS = 60
 KEY_DIFF = 80
 HUD_MASK = os.environ.get("PET_HUD", "0") == "1"
+KEY = os.environ.get("PET_KEY", "green").strip().lower()
 MOD_CTRL, MOD_SHIFT, MOD_NOREPEAT = 0x2, 0x4, 0x4000
 
 
@@ -185,7 +186,7 @@ def main():
     for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
         if not ov.register_hotkey(ident, vk, MOD_CTRL | MOD_SHIFT | MOD_NOREPEAT):
             hotkey_ok = False
-    log(f"hotkeys registered={hotkey_ok}")
+    log(f"hotkeys registered={hotkey_ok} key={KEY}")
 
     def toggle(ident: int):
         nonlocal armed, hidden, running
@@ -242,11 +243,24 @@ def main():
         b = arr[:, :, 0]
         g = arr[:, :, 1]
         r = arr[:, :, 2]
-        mx = np.maximum(r, b)
-        # d = max(G - max(R,B), 0) in uint8 (no signed math, no wraparound)
-        np.subtract(np.maximum(g, mx), mx, out=d)
-        np.subtract(255, d, out=arr[:, :, 3])   # alpha
-        np.minimum(g, mx, out=arr[:, :, 1])     # unpremultiplied green = max(R,B)
+        if KEY == "magenta":
+            m = np.minimum(r, b)
+            np.subtract(m, np.minimum(g, m), out=d)   # d = max(m - G, 0)
+            np.subtract(255, d, out=arr[:, :, 3])
+            np.subtract(r, d, out=arr[:, :, 2])
+            np.subtract(b, d, out=arr[:, :, 0])
+        elif KEY == "cyan":
+            m = np.minimum(g, b)
+            np.subtract(m, np.minimum(r, m), out=d)   # d = max(m - R, 0)
+            np.subtract(255, d, out=arr[:, :, 3])
+            np.subtract(g, d, out=arr[:, :, 1])
+            np.subtract(b, d, out=arr[:, :, 0])
+        else:
+            mx = np.maximum(r, b)
+            # d = max(G - max(R,B), 0) in uint8 (no signed math, no wraparound)
+            np.subtract(np.maximum(g, mx), mx, out=d)
+            np.subtract(255, d, out=arr[:, :, 3])   # alpha
+            np.minimum(g, mx, out=arr[:, :, 1])     # unpremultiplied green = max(R,B)
         if HUD_MASK:
             arr[: int(gb.oh * 0.26)] = 0
             arr[int(gb.oh * 0.96):] = 0
