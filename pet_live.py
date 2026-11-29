@@ -43,6 +43,25 @@ KEY = os.environ.get("PET_KEY", "green").strip().lower()
 MOD_CTRL, MOD_SHIFT, MOD_NOREPEAT = 0x2, 0x4, 0x4000
 
 
+def detect_key(arr) -> str:
+    """Guess the flat backdrop colour from the dominant quantised colour."""
+    sub = arr[::16, ::16, :3].astype(np.int16)
+    b, g, r = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+    q = ((b >> 5) << 6) | ((g >> 5) << 3) | (r >> 5)
+    vals, counts = np.unique(q, return_counts=True)
+    top = int(vals[counts.argmax()])
+    bb = ((top >> 6) & 7) * 32 + 16
+    gg = ((top >> 3) & 7) * 32 + 16
+    rr = (top & 7) * 32 + 16
+    if gg > 160 and rr < 120 and bb < 120:
+        return "green"
+    if rr > 160 and bb > 160 and gg < 120:
+        return "magenta"
+    if gg > 160 and bb > 160 and rr < 120:
+        return "cyan"
+    return "green"
+
+
 def log(msg: str):
     for folder in (os.path.dirname(os.path.abspath(sys.executable)), os.environ.get("TEMP", ".")):
         try:
@@ -181,12 +200,13 @@ def main():
         f"game_integrity={integrity(window_pid(gb.hwnd))} "
         f"self_integrity={integrity(os.getpid())}")
 
+    key = os.environ.get("PET_KEY", "").strip().lower() or detect_key(gb.grab())
     armed, hidden, running = False, False, True
     hotkey_ok = True
     for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
         if not ov.register_hotkey(ident, vk, MOD_CTRL | MOD_SHIFT | MOD_NOREPEAT):
             hotkey_ok = False
-    log(f"hotkeys registered={hotkey_ok} key={KEY}")
+    log(f"hotkeys registered={hotkey_ok} key={key}")
 
     def toggle(ident: int):
         nonlocal armed, hidden, running
@@ -243,13 +263,13 @@ def main():
         b = arr[:, :, 0]
         g = arr[:, :, 1]
         r = arr[:, :, 2]
-        if KEY == "magenta":
+        if key == "magenta":
             m = np.minimum(r, b)
             np.subtract(m, np.minimum(g, m), out=d)   # d = max(m - G, 0)
             np.subtract(255, d, out=arr[:, :, 3])
             np.subtract(r, d, out=arr[:, :, 2])
             np.subtract(b, d, out=arr[:, :, 0])
-        elif KEY == "cyan":
+        elif key == "cyan":
             m = np.minimum(g, b)
             np.subtract(m, np.minimum(r, m), out=d)   # d = max(m - R, 0)
             np.subtract(255, d, out=arr[:, :, 3])
