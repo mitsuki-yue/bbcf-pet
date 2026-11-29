@@ -24,9 +24,9 @@ python -m PyInstaller --onefile --noconsole --name BBCFPet ^
 
 ## 食用
 
-1. 双击 **`install_magenta.bat`** 启动 BBCF，进入 **训练模式**
+1. 双击 **`install_*.bat`** 启动 BBCF，进入 **训练模式**
    训练场原文件在 `bg_backup/`，双击 `restore_stage.bat` 可还原，还原后需重启游戏
-3. 双击 **`run_live.bat`**，屏幕底部出现透明桌宠
+3. 双击 **`BBBCFPet.exe`**，屏幕底部出现透明桌宠
 4. Alt+Tab 到你的工作窗口挡住游戏，再按 **`Ctrl+Shift+B`**
    程序把焦点切回游戏（按键才进游戏），同时把游戏压到最底层
 5. 玩的时候按键就是游戏按键；要回去工作，点你的工作窗口即可
