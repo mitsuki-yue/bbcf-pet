@@ -3,14 +3,9 @@
 The training stage is a solid green screen (patched), so the game frame can be
 chroma-keyed and composited into a transparent, always-on-top window.
 
-Pipeline per frame (all buffers reused, no per-frame allocations):
-    StretchBlt game window -> 1280x720 DIB (BGRA)
-    green key in place on the DIB
-    memmove DIB -> layered window + UpdateLayeredWindow
-
-Hotkeys:
-    Ctrl+Shift+B  arm (focus the game window so it receives input)
-    Ctrl+Shift+H  hide / show
+Hotkeys (registered globally, so they work while the game / browser has focus):
+    Ctrl+Shift+B  arm: give keyboard focus to the game window
+    Ctrl+Shift+H  hide / show the pet
     Ctrl+Shift+Q  quit
 """
 from __future__ import annotations
@@ -24,7 +19,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import overlay
+import overlay  # Overlay + BITMAPINFO
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -33,6 +28,7 @@ except Exception:
 
 USER32 = ctypes.windll.user32
 GDI32 = ctypes.windll.gdi32
+KERNEL32 = ctypes.windll.kernel32
 WINMM = ctypes.windll.winmm
 try:
     WINMM.timeBeginPeriod(1)
@@ -41,8 +37,88 @@ except Exception:
 
 SCALE = 0.5          # 2560x1440 -> 1280x720
 TARGET_FPS = 60
-KEY_DIFF = 80        # green dominance
+KEY_DIFF = 80
 HUD_MASK = os.environ.get("PET_HUD", "0") == "1"
+MOD_CTRL, MOD_SHIFT, MOD_NOREPEAT = 0x2, 0x4, 0x4000
+
+
+def log(msg: str):
+    for folder in (os.path.dirname(os.path.abspath(sys.executable)), os.environ.get("TEMP", ".")):
+        try:
+            with open(os.path.join(folder, "pet_log.txt"), "a", encoding="utf-8") as f:
+                f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+            return
+        except Exception:
+            continue
+
+
+def window_title(hwnd) -> str:
+    n = ctypes.create_unicode_buffer(256)
+    USER32.GetWindowTextW(hwnd, n, 256)
+    return n.value
+
+
+def window_pid(hwnd) -> int:
+    pid = wt.DWORD()
+    USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
+def integrity(pid: int) -> str:
+    """Token integrity level of a process: high / medium / low / ?"""
+    adv = ctypes.windll.advapi32
+    h = KERNEL32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+    if not h:
+        return "?"
+    tok = wt.HANDLE()
+    try:
+        if not adv.OpenProcessToken(h, 0x0008, ctypes.byref(tok)):
+            return "?"
+        size = wt.DWORD(0)
+        adv.GetTokenInformation(tok, 25, None, 0, ctypes.byref(size))  # TokenIntegrityLevel
+        buf = ctypes.create_string_buffer(size.value)
+        if not adv.GetTokenInformation(tok, 25, buf, size.value, ctypes.byref(size)):
+            return "?"
+        sid = ctypes.c_void_p.from_buffer(buf).value
+        adv.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+        count = adv.GetSidSubAuthorityCount(sid).contents.value
+        adv.GetSidSubAuthority.restype = ctypes.POINTER(wt.DWORD)
+        rid = adv.GetSidSubAuthority(sid, count - 1).contents.value
+        return "high" if rid >= 0x3000 else ("medium" if rid >= 0x2000 else "low")
+    except Exception:
+        return "?"
+    finally:
+        KERNEL32.CloseHandle(h)
+
+
+def focus_window(hwnd) -> bool:
+    """Bring hwnd to the foreground; returns True when it actually owns focus."""
+    if USER32.GetForegroundWindow() == hwnd:
+        return True
+    if USER32.SetForegroundWindow(hwnd) and USER32.GetForegroundWindow() == hwnd:
+        return True
+    # AttachThreadInput: share the foreground thread's input queue, then focus.
+    try:
+        fg = USER32.GetForegroundWindow()
+        ft = USER32.GetWindowThreadProcessId(fg, None)
+        ct = KERNEL32.GetCurrentThreadId()
+        if ft and ft != ct and USER32.AttachThreadInput(ft, ct, True):
+            USER32.BringWindowToTop(hwnd)
+            USER32.SetForegroundWindow(hwnd)
+            USER32.SetFocus(hwnd)
+            USER32.AttachThreadInput(ft, ct, False)
+        if USER32.GetForegroundWindow() == hwnd:
+            return True
+    except Exception:
+        pass
+    # Alt tap releases the foreground lock on most Windows versions.
+    try:
+        USER32.keybd_event(0x12, 0, 0, 0)
+        USER32.keybd_event(0x12, 0, 2, 0)
+        USER32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    return USER32.GetForegroundWindow() == hwnd
 
 
 class GameGrabber:
@@ -96,43 +172,68 @@ class GameGrabber:
 
 def main():
     gb = GameGrabber()
-    print("game", gb.hwnd, gb.w, gb.h, "->", gb.ow, gb.oh)
     ov = overlay.Overlay(gb.ow, gb.oh)
     scr_w, scr_h = USER32.GetSystemMetrics(0), USER32.GetSystemMetrics(1)
     ov.place((scr_w - gb.ow) // 2, scr_h - gb.oh - 4)
     ov.show(True)
+    log(f"start game={gb.hwnd} {gb.w}x{gb.h} overlay={gb.ow}x{gb.oh} "
+        f"game_integrity={integrity(window_pid(gb.hwnd))} "
+        f"self_integrity={integrity(os.getpid())}")
 
-    running, armed, hidden = True, False, False
+    armed, hidden, running = False, False, True
+    hotkey_ok = True
+    for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
+        if not ov.register_hotkey(ident, vk, MOD_CTRL | MOD_SHIFT | MOD_NOREPEAT):
+            hotkey_ok = False
+    log(f"hotkeys registered={hotkey_ok}")
+
+    def toggle(ident: int):
+        nonlocal armed, hidden, running
+        if ident == 1:
+            armed = not armed
+            if armed:
+                ok = focus_window(gb.hwnd)
+                USER32.SetWindowPos(gb.hwnd, 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+                if USER32.GetForegroundWindow() != gb.hwnd:
+                    ok = focus_window(gb.hwnd)
+                fg = USER32.GetForegroundWindow()
+                log(f"arm={armed} focus={ok} fg={window_title(fg)!r} fg_is_game={fg == gb.hwnd}")
+                if not ok:
+                    USER32.MessageBoxW(
+                        0,
+                        "无法把键盘焦点切到游戏窗口。\n\n"
+                        "如果 BBCF（或 Steam）是以管理员身份运行的，请右键本程序选择\n"
+                        "「以管理员身份运行」再试；否则请确认游戏窗口标题包含 BLAZBLUE。",
+                        "BBCF Pet",
+                        0x30,
+                    )
+        elif ident == 2:
+            hidden = not hidden
+            ov.show(not hidden)
+        else:
+            running = False
+
+    ov.on_hotkey = toggle
+
+    fps_t, fps_n = time.perf_counter(), 0
     prev = {}
     frame_dt = 1.0 / TARGET_FPS
     next_t = time.perf_counter()
-    fps_t, fps_n = time.perf_counter(), 0
-    print("Ctrl+Shift+B arm  Ctrl+Shift+H hide  Ctrl+Shift+Q quit")
 
     while running:
-        ctrl = bool(USER32.GetAsyncKeyState(0x11) & 0x8000)
-        shift = bool(USER32.GetAsyncKeyState(0x10) & 0x8000)
-        for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
-            down = ctrl and shift and bool(USER32.GetAsyncKeyState(vk) & 0x8000)
-            if down and not prev.get(ident, False):
-                if ident == 1:
-                    armed = not armed
-                    if armed:
-                        USER32.SetForegroundWindow(gb.hwnd)
-                        USER32.SetWindowPos(gb.hwnd, 1, 0, 0, 0, 0,
-                                            0x0001 | 0x0002 | 0x0010)
-                elif ident == 2:
-                    hidden = not hidden
-                    ov.show(not hidden)
-                else:
-                    running = False
-            prev[ident] = down
+        ov.pump()  # delivers WM_HOTKEY
+        if not hotkey_ok:  # fallback when RegisterHotKey is unavailable
+            ctrl = bool(USER32.GetAsyncKeyState(0x11) & 0x8000)
+            shift = bool(USER32.GetAsyncKeyState(0x10) & 0x8000)
+            for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
+                down = ctrl and shift and bool(USER32.GetAsyncKeyState(vk) & 0x8000)
+                if down and not prev.get(ident, False):
+                    toggle(ident)
+                prev[ident] = down
 
         arr = gb.grab()  # BGRA view, reused buffer
         g = arr[:, :, 1]
         green = (g > 190) & (arr[:, :, 0] < 80) & (arr[:, :, 2] < 80)
-        # premultiplied: the green channel is the only non-zero channel of the
-        # background, so zeroing G + alpha is enough (no 4-channel scatter)
         g[green] = 0
         al = arr[:, :, 3]
         al[:] = 255
@@ -145,7 +246,7 @@ def main():
         fps_n += 1
         now = time.perf_counter()
         if now - fps_t > 3:
-            print(f"fps {fps_n/(now-fps_t):.1f}", flush=True)
+            log(f"fps {fps_n/(now-fps_t):.1f}")
             fps_t, fps_n = now, 0
         next_t += frame_dt
         sl = next_t - time.perf_counter()
@@ -166,6 +267,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:  # no console in the packaged exe: show a message box
+        log(f"fatal {exc!r}")
         USER32.MessageBoxW(
             0,
             f"启动失败：{exc}\n\n请先启动 BBCF 并进入训练模式（1P Izanami / 2P Noel），\n"

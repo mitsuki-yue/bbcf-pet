@@ -23,6 +23,7 @@ WS_EX_NOACTIVATE = 0x08000000
 ULW_ALPHA = 0x00000002
 AC_SRC_OVER = 0x00
 AC_SRC_ALPHA = 0x01
+WM_HOTKEY = 0x0312
 
 
 class BITMAPINFOHEADER(ctypes.Structure):
@@ -61,6 +62,7 @@ class Overlay:
         self.w, self.h = w, h
         self.pos = (0, 0)
         self.visible = True
+        self.on_hotkey = None
         self._proc = WNDPROC(self._wndproc)
 
         wc = WNDCLASSW()
@@ -92,9 +94,23 @@ class Overlay:
         self.blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
 
     def _wndproc(self, hwnd, msg, wp, lp):
+        if msg == WM_HOTKEY:
+            cb = getattr(self, "on_hotkey", None)
+            if cb:
+                cb(int(wp))
+            return 0
         if msg == 0x0014:  # WM_ERASEBKGND
             return 1
         return USER32.DefWindowProcW(hwnd, msg, wp, lp)
+
+    def register_hotkey(self, ident: int, vk: int, mods: int) -> bool:
+        return bool(USER32.RegisterHotKey(self.hwnd, ident, mods, vk))
+
+    def pump(self):
+        msg = wt.MSG()
+        while USER32.PeekMessageW(ctypes.byref(msg), 0, 0, 0, 1):
+            USER32.TranslateMessage(ctypes.byref(msg))
+            USER32.DispatchMessageW(ctypes.byref(msg))
 
     def place(self, x: int, y: int):
         self.pos = (x, y)
