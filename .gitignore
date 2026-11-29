@@ -1,0 +1,24 @@
+# build / packaging outputs
+dist/
+build/
+build2/
+_pkg/
+_wheels/
+*.spec
+BBCF-Pet-portable.zip
+
+# local runtime temp
+tmp_runtime/
+exe_tmp/
+
+# python
+__pycache__/
+*.pyc
+
+# original game files (copyrighted, not for a public repo)
+bg_backup/
+
+# local screenshots of the desktop
+exe_*.png
+live_*.png
+check_*.png

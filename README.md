@@ -3,7 +3,7 @@
 把《BlazBlue: Central Fiction》做成桌面宠物：透明、置顶、点击穿透，桌面上只有角色，
 没有地图和 UI。画面是**实时从正在运行的游戏里抓的**，所以帧数、动作、判定、特效都是游戏原生。
 
-![screenshot](screenshot.png)
+![screenshot](screenshot.jpg)
 
 ## 原理
 
