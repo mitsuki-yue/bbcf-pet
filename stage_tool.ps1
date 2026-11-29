@@ -1,5 +1,7 @@
-# Locate BBCF and install / restore the green training-stage texture.
+﻿# Locate BBCF and install / restore the green training-stage texture.
 # Usage: powershell -ExecutionPolicy Bypass -File stage_tool.ps1 install|restore
+# NOTE: keep this file saved as UTF-8 *with BOM*, otherwise Windows PowerShell 5.1
+# reads the Chinese text as ANSI and fails to parse.
 
 param([string]$Action = "install")
 
@@ -55,7 +57,7 @@ if ($Action -eq 'restore') {
 }
 
 if (-not (Test-Path $green)) {
-    Write-Host "缺少 stage_mod\\bg_training_2_img.pac"
+    Write-Host "缺少 stage_mod\bg_training_2_img.pac"
     exit 1
 }
 if (-not (Test-Path $orig)) {
