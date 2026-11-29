@@ -28,12 +28,12 @@ python -m PyInstaller --onefile --noconsole --name BBCFPet ^
   --manifest pet.manifest --distpath dist pet_live.py
 `
 
-5. 训练场景需要是纯绿背景（已帮你改好，改的是 `data/BG/main_cf/bg_training_2*.pac`，
+4. 训练场景需要是纯绿背景（已帮你改好，改的是 `data/BG/main_cf/bg_training_2*.pac`，
    原文件在 `bg_backup/`，双击 `restore_stage.bat` 可还原，还原后需重启游戏）。
-6. 双击 **`run_live.bat`**，屏幕底部出现透明桌宠。
-7. Alt+Tab 到你的工作窗口挡住游戏，再按 **`Ctrl+Shift+B`**：
+5. 双击 **`run_live.bat`**，屏幕底部出现透明桌宠。
+6. Alt+Tab 到你的工作窗口挡住游戏，再按 **`Ctrl+Shift+B`**：
    程序把焦点切回游戏（按键才进游戏），同时把游戏压到最底层。
-8. 玩的时候按键就是游戏按键；要回去工作，点你的工作窗口即可。
+7. 玩的时候按键就是游戏按键；要回去工作，点你的工作窗口即可。
 
 快捷键：`Ctrl+Shift+B` 抓取/释放游戏焦点 · `Ctrl+Shift+H` 隐藏/显示 · `Ctrl+Shift+Q` 退出。
 
