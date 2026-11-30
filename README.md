@@ -123,3 +123,15 @@ set PET_FULLSCREEN=0
 BBCFPet.exe
 `
 
+### 配置文件 pet_config.txt
+
+放在 BBCFPet.exe 旁边，改完重启桌宠生效：
+
+`ini
+fullscreen=1   # 1=全屏 1:1（60fps），0=屏幕底部 1280x720 小窗
+key=auto       # auto / green / magenta / cyan（auto 自动识别底色）
+hud=0          # 1=遮掉顶部血条和底部气槽
+`
+
+运行时也可以按 **Ctrl+Shift+F** 直接切全屏/窗口模式（不用重启）。
+
