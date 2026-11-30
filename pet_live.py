@@ -4,12 +4,8 @@ The training stage is a flat colour screen (patched pac), so the game frame can
 be unmixed (chroma-keyed with spill removal) and composited into a transparent,
 always-on-top window.
 
-Modes / config
-    pet_config.txt next to the exe (or cwd):
-        fullscreen=1     # 1 = 1:1 fullscreen (60 fps), 0 = 50% band at the bottom
-        key=auto         # auto | green | magenta | cyan
-        hud=0            # 1 = hide the top/bottom HUD bands
-    Environment variables PET_FULLSCREEN / PET_KEY / PET_HUD override the file.
+Config: pet_config.txt next to the exe (see load_config), env vars override it:
+    PET_FULLSCREEN, PET_SCALE, PET_KEY, PET_HUD, PET_FPS
 
 Hotkeys (global, work while the game / browser has focus)
     Ctrl+Shift+B  arm: give keyboard focus to the game window
@@ -37,6 +33,7 @@ except Exception:
     pass
 
 USER32 = ctypes.windll.user32
+DWMAPI = ctypes.windll.dwmapi
 GDI32 = ctypes.windll.gdi32
 KERNEL32 = ctypes.windll.kernel32
 WINMM = ctypes.windll.winmm
@@ -45,9 +42,8 @@ try:
 except Exception:
     pass
 
-TARGET_FPS = 60
 MOD_CTRL, MOD_SHIFT, MOD_NOREPEAT = 0x2, 0x4, 0x4000
-NTHREADS = 4
+NTHREADS = max(2, min(6, os.cpu_count() or 4))
 HOTKEYS = ((1, 0x42), (2, 0x48), (3, 0x51), (4, 0x46))  # B H Q F
 
 _state = {"key": "green"}
@@ -93,6 +89,18 @@ def _truthy(value, default=False) -> bool:
     if value is None:
         return default
     return str(value).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _number(env_name, cfg, key, default, cast):
+    value = os.environ.get(env_name)
+    if value is None:
+        value = cfg.get(key)
+    if value is None or str(value).strip() == "":
+        return default
+    try:
+        return cast(str(value).strip())
+    except Exception:
+        return default
 
 
 def detect_key(arr) -> str:
@@ -236,55 +244,116 @@ class GameGrabber:
         USER32.ReleaseDC(self.hwnd, self.src_dc)
 
 
-def key_chunk(sub, d):
-    """Unmix one horizontal band of the frame in place."""
+def key_chunk(sub, d, tmp):
+    """Unmix one horizontal band of the frame in place (all buffers reused)."""
     b = sub[:, :, 0]
     g = sub[:, :, 1]
     r = sub[:, :, 2]
     key = _state["key"]
     if key == "magenta":
-        m = np.minimum(r, b)
-        np.subtract(m, np.minimum(g, m), out=d)      # d = max(m - G, 0)
+        m = np.minimum(r, b, out=tmp)
+        np.minimum(g, m, out=d)
+        np.subtract(m, d, out=d)                     # d = max(m - G, 0)
         np.subtract(255, d, out=sub[:, :, 3])
         np.subtract(r, d, out=sub[:, :, 2])
         np.subtract(b, d, out=sub[:, :, 0])
     elif key == "cyan":
-        m = np.minimum(g, b)
-        np.subtract(m, np.minimum(r, m), out=d)      # d = max(m - R, 0)
+        m = np.minimum(g, b, out=tmp)
+        np.minimum(r, m, out=d)
+        np.subtract(m, d, out=d)                     # d = max(m - R, 0)
         np.subtract(255, d, out=sub[:, :, 3])
         np.subtract(g, d, out=sub[:, :, 1])
         np.subtract(b, d, out=sub[:, :, 0])
     else:
-        mx = np.maximum(r, b)
-        np.subtract(np.maximum(g, mx), mx, out=d)    # d = max(G - max(R,B), 0)
+        mx = np.maximum(r, b, out=tmp)
+        np.maximum(g, mx, out=d)
+        np.subtract(d, mx, out=d)                    # d = max(G - max(R,B), 0)
         np.subtract(255, d, out=sub[:, :, 3])
         np.minimum(g, mx, out=sub[:, :, 1])          # despill
 
 
-def make_overlay(gb, fullscreen):
-    ow = gb.w if fullscreen else gb.w // 2
-    oh = gb.h if fullscreen else gb.h // 2
+class KeyPool:
+    """Persistent worker threads: avoids creating threads every frame."""
+
+    def __init__(self, n):
+        self.n = n
+        self._start = threading.Barrier(n + 1)
+        self._done = threading.Barrier(n + 1)
+        self._stop = False
+        self._arr = None
+        self._items = [None] * n
+        for i in range(n):
+            threading.Thread(target=self._loop, args=(i,), daemon=True).start()
+
+    def _loop(self, i):
+        while True:
+            self._start.wait()
+            if self._stop:
+                return
+            (y0, y1), (d, tmp) = self._items[i]
+            key_chunk(self._arr[y0:y1], d, tmp)
+            self._done.wait()
+
+    def run(self, arr, bounds, scratch):
+        self._arr = arr
+        self._items = list(zip(bounds, scratch))
+        self._start.wait()
+        self._done.wait()
+
+    def stop(self):
+        self._stop = True
+        try:
+            self._start.wait(timeout=1)
+        except Exception:
+            pass
+
+
+def make_overlay(gb, fullscreen, scale):
+    if fullscreen:
+        ow = max(1, int(gb.w * scale))
+        oh = max(1, int(gb.h * scale))
+    else:
+        ow, oh = gb.w // 2, gb.h // 2
     gb.ow, gb.oh = ow, oh
     ov = overlay.Overlay(ow, oh)
     gb.bind(ov.mem_dc, ov.bits, ow, oh)
     scr_w, scr_h = USER32.GetSystemMetrics(0), USER32.GetSystemMetrics(1)
     if fullscreen and (ow, oh) == (scr_w, scr_h):
         ov.place(0, 0)
+    elif fullscreen:
+        ov.place((scr_w - ow) // 2, (scr_h - oh) // 2)
     else:
         ov.place((scr_w - ow) // 2, scr_h - oh - 4)
     ov.show(True)
     return ov
 
 
+_mutex = None
+
+
+def single_instance() -> bool:
+    """Only one pet process: a duplicate halves the frame rate."""
+    global _mutex
+    KERNEL32.SetLastError(0)
+    _mutex = KERNEL32.CreateMutexW(None, False, "BBCF-Pet-Singleton")
+    return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
 def main():
     cfg = load_config()
     fullscreen = _truthy(os.environ.get("PET_FULLSCREEN", cfg.get("fullscreen")), True)
+    scale = _number("PET_SCALE", cfg, "scale", 1.0, float)
+    scale = min(1.0, max(0.4, scale))
     hud_mask = _truthy(os.environ.get("PET_HUD", cfg.get("hud")), False)
+    target_fps = _number("PET_FPS", cfg, "fps", 60, int)
+    target_fps = min(144, max(20, target_fps))
+    vsync = _truthy(os.environ.get("PET_VSYNC", cfg.get("vsync")), False)
     key_override = (os.environ.get("PET_KEY") or cfg.get("key", "")).strip().lower()
-    log(f"config={cfg} fullscreen={fullscreen} hud={hud_mask} key={key_override or 'auto'}")
+    log(f"config={cfg} fullscreen={fullscreen} scale={scale} fps={target_fps} "
+        f"hud={hud_mask} key={key_override or 'auto'}")
 
     gb = GameGrabber()
-    ov = make_overlay(gb, fullscreen)
+    ov = make_overlay(gb, fullscreen, scale)
     hotkey_ok = True
 
     def register(win):
@@ -300,7 +369,7 @@ def main():
     else:
         _state["key"] = detect_key(gb.arr)
     log(f"start game={gb.hwnd} {gb.w}x{gb.h} overlay={gb.ow}x{gb.oh} "
-        f"fullscreen={fullscreen} key={_state['key']}")
+        f"fullscreen={fullscreen} key={_state['key']} threads={NTHREADS}")
 
     armed, hidden, running = False, False, True
     bounds, scratch = [], []
@@ -308,7 +377,8 @@ def main():
     def rebuild_buffers():
         nonlocal bounds, scratch
         bounds = [(gb.oh * i // NTHREADS, gb.oh * (i + 1) // NTHREADS) for i in range(NTHREADS)]
-        scratch = [np.empty((b - a, gb.ow), np.uint8) for a, b in bounds]
+        scratch = [(np.empty((b - a, gb.ow), np.uint8), np.empty((b - a, gb.ow), np.uint8))
+                   for a, b in bounds]
 
     rebuild_buffers()
 
@@ -343,7 +413,7 @@ def main():
         elif ident == 4:
             fullscreen = not fullscreen
             old = ov
-            ov = make_overlay(gb, fullscreen)
+            ov = make_overlay(gb, fullscreen, scale)
             old.destroy()
             ov.on_hotkey = toggle
             register(ov)
@@ -358,18 +428,15 @@ def main():
     register(ov)
     log(f"hotkeys registered={hotkey_ok}")
 
+    pool = KeyPool(NTHREADS)
+
     def run_keying():
-        threads = []
-        for (y0, y1), d in zip(bounds, scratch):
-            t = threading.Thread(target=key_chunk, args=(gb.arr[y0:y1], d), daemon=True)
-            threads.append(t)
-            t.start()
-        for t in threads:
-            t.join()
+        pool.run(gb.arr, bounds, scratch)
 
     fps_t, fps_n = time.perf_counter(), 0
+    avg_work = 0.0
     prev = {}
-    frame_dt = 1.0 / TARGET_FPS
+    frame_dt = 1.0 / target_fps
     next_t = time.perf_counter()
 
     while running:
@@ -383,17 +450,25 @@ def main():
                     toggle(ident)
                 prev[ident] = down
 
+        work_t0 = time.perf_counter()
         arr = gb.grab()
         run_keying()
         if hud_mask:
             arr[: int(gb.oh * 0.26)] = 0
             arr[gb.oh - int(gb.oh * 0.04):] = 0
+        if vsync:
+            try:
+                DWMAPI.DwmFlush()
+            except Exception:
+                pass
         ov.present_dib()
+        work_ms = (time.perf_counter() - work_t0) * 1000.0
+        avg_work = work_ms if avg_work == 0 else avg_work * 0.9 + work_ms * 0.1
 
         fps_n += 1
         now = time.perf_counter()
         if now - fps_t > 3:
-            log(f"fps {fps_n/(now-fps_t):.1f}")
+            log(f"fps {fps_n/(now-fps_t):.1f} work {avg_work:.1f}ms")
             fps_t, fps_n = now, 0
         next_t += frame_dt
         sl = next_t - time.perf_counter()
@@ -411,6 +486,9 @@ def main():
 
 
 if __name__ == "__main__":
+    if not single_instance():
+        USER32.MessageBoxW(0, "桌宠已经在运行了。\n再开一个会分掉一半的性能，请先关掉已有的那个。", "BBCF Pet", 0x30)
+        sys.exit(0)
     try:
         main()
     except Exception as exc:
