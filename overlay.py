@@ -131,5 +131,12 @@ class Overlay:
                                    self.mem_dc, ctypes.byref(self.src_pt), 0,
                                    ctypes.byref(self.blend), ULW_ALPHA)
 
+    def present_dib(self):
+        """Push the current DIB contents (caller drew/keyed it in place)."""
+        pt = wt.POINT(*self.pos)
+        USER32.UpdateLayeredWindow(self.hwnd, 0, ctypes.byref(pt), ctypes.byref(self.size),
+                                   self.mem_dc, ctypes.byref(self.src_pt), 0,
+                                   ctypes.byref(self.blend), ULW_ALPHA)
+
     def destroy(self):
         USER32.DestroyWindow(self.hwnd)
