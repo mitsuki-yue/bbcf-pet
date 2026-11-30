@@ -35,7 +35,8 @@ try:
 except Exception:
     pass
 
-SCALE = 0.5          # 2560x1440 -> 1280x720
+FULLSCREEN = os.environ.get("PET_FULLSCREEN", "1") != "0"
+SCALE = 1.0 if FULLSCREEN else 0.5   # 2560x1440 -> 1280x720
 TARGET_FPS = 60
 KEY_DIFF = 80
 HUD_MASK = os.environ.get("PET_HUD", "0") == "1"
@@ -246,7 +247,10 @@ def main():
     gb = GameGrabber()
     ov = overlay.Overlay(gb.ow, gb.oh)
     scr_w, scr_h = USER32.GetSystemMetrics(0), USER32.GetSystemMetrics(1)
-    ov.place((scr_w - gb.ow) // 2, scr_h - gb.oh - 4)
+    if FULLSCREEN:
+        ov.place(0, 0)
+    else:
+        ov.place((scr_w - gb.ow) // 2, scr_h - gb.oh - 4)
     ov.show(True)
     log(f"start game={gb.hwnd} {gb.w}x{gb.h} overlay={gb.ow}x{gb.oh} "
         f"game_integrity={integrity(window_pid(gb.hwnd))} "
@@ -258,7 +262,7 @@ def main():
     for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
         if not ov.register_hotkey(ident, vk, MOD_CTRL | MOD_SHIFT | MOD_NOREPEAT):
             hotkey_ok = False
-    log(f"hotkeys registered={hotkey_ok} key={key}")
+    log(f"hotkeys registered={hotkey_ok} key={key} size={gb.ow}x{gb.oh} fullscreen={FULLSCREEN}")
 
     def toggle(ident: int):
         nonlocal armed, hidden, running
