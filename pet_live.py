@@ -334,9 +334,20 @@ _mutex = None
 def single_instance() -> bool:
     """Only one pet process: a duplicate halves the frame rate."""
     global _mutex
+    if USER32.FindWindowW(None, "BBCF Pet"):
+        return False
     KERNEL32.SetLastError(0)
     _mutex = KERNEL32.CreateMutexW(None, False, "BBCF-Pet-Singleton")
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
+def warn_duplicate():
+    log("another pet instance is already running; exiting")
+    text = "桌宠已经在运行了。\n再开一个会分掉一半性能，请先关掉已有的那个。"
+    try:
+        USER32.MessageBoxTimeoutW(0, text, "BBCF Pet", 0x40, 0, 4000)
+    except Exception:
+        USER32.MessageBoxW(0, text, "BBCF Pet", 0x40)
 
 
 def main():
@@ -487,7 +498,7 @@ def main():
 
 if __name__ == "__main__":
     if not single_instance():
-        USER32.MessageBoxW(0, "桌宠已经在运行了。\n再开一个会分掉一半的性能，请先关掉已有的那个。", "BBCF Pet", 0x30)
+        warn_duplicate()
         sys.exit(0)
     try:
         main()
