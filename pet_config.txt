@@ -1,0 +1,11 @@
+# BBCF 桌宠配置（改完重启桌宠生效；Ctrl+Shift+F 可以在运行时切全屏/窗口）
+#
+# fullscreen=1  全屏 1:1（角色和游戏一样大，约 60fps）
+# fullscreen=0  窗口模式（画面缩放到屏幕底部的 1280x720 小窗）
+fullscreen=1
+
+# key=auto 自动识别底色；也可以强制 green / magenta / cyan
+key=auto
+
+# hud=1 遮掉顶部血条和底部气槽（游戏里没关 HUD 时用）
+hud=0
