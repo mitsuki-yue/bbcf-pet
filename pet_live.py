@@ -4,14 +4,17 @@ The training stage is a flat colour screen (patched pac), so the game frame can
 be unmixed (chroma-keyed with spill removal) and composited into a transparent,
 always-on-top window.
 
-Modes
-    PET_FULLSCREEN=1 (default) : 1:1, overlay covers the whole screen (~60 fps
-                                 with multithreaded keying)
-    PET_FULLSCREEN=0           : 50% scaled band at the bottom of the screen
+Modes / config
+    pet_config.txt next to the exe (or cwd):
+        fullscreen=1     # 1 = 1:1 fullscreen (60 fps), 0 = 50% band at the bottom
+        key=auto         # auto | green | magenta | cyan
+        hud=0            # 1 = hide the top/bottom HUD bands
+    Environment variables PET_FULLSCREEN / PET_KEY / PET_HUD override the file.
 
 Hotkeys (global, work while the game / browser has focus)
     Ctrl+Shift+B  arm: give keyboard focus to the game window
     Ctrl+Shift+H  hide / show the pet
+    Ctrl+Shift+F  toggle fullscreen / window mode
     Ctrl+Shift+Q  quit
 """
 from __future__ import annotations
@@ -42,12 +45,10 @@ try:
 except Exception:
     pass
 
-FULLSCREEN = os.environ.get("PET_FULLSCREEN", "1") != "0"
-SCALE = 1.0 if FULLSCREEN else 0.5
 TARGET_FPS = 60
-HUD_MASK = os.environ.get("PET_HUD", "0") == "1"
 MOD_CTRL, MOD_SHIFT, MOD_NOREPEAT = 0x2, 0x4, 0x4000
 NTHREADS = 4
+HOTKEYS = ((1, 0x42), (2, 0x48), (3, 0x51), (4, 0x46))  # B H Q F
 
 _state = {"key": "green"}
 
@@ -68,10 +69,30 @@ def window_title(hwnd) -> str:
     return n.value
 
 
-def window_pid(hwnd) -> int:
-    pid = wt.DWORD()
-    USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value
+def load_config() -> dict:
+    cfg = {}
+    for base in (os.path.dirname(os.path.abspath(sys.executable)), os.getcwd()):
+        path = os.path.join(base, "pet_config.txt")
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    cfg[k.strip().lower()] = v.strip()
+        except Exception:
+            pass
+        break
+    return cfg
+
+
+def _truthy(value, default=False) -> bool:
+    if value is None:
+        return default
+    return str(value).strip().lower() not in ("0", "false", "no", "off")
 
 
 def detect_key(arr) -> str:
@@ -181,7 +202,7 @@ class GameGrabber:
         r = wt.RECT()
         USER32.GetClientRect(self.hwnd, ctypes.byref(r))
         self.w, self.h = r.right, r.bottom
-        self.ow, self.oh = int(self.w * SCALE), int(self.h * SCALE)
+        self.ow, self.oh = self.w, self.h
         self.src_dc = USER32.GetDC(self.hwnd)
         self.arr = None
 
@@ -240,32 +261,59 @@ def key_chunk(sub, d):
         np.minimum(g, mx, out=sub[:, :, 1])          # despill
 
 
-def main():
-    gb = GameGrabber()
-    ov = overlay.Overlay(gb.ow, gb.oh)
-    gb.bind(ov.mem_dc, ov.bits, gb.ow, gb.oh)
-
+def make_overlay(gb, fullscreen):
+    ow = gb.w if fullscreen else gb.w // 2
+    oh = gb.h if fullscreen else gb.h // 2
+    gb.ow, gb.oh = ow, oh
+    ov = overlay.Overlay(ow, oh)
+    gb.bind(ov.mem_dc, ov.bits, ow, oh)
     scr_w, scr_h = USER32.GetSystemMetrics(0), USER32.GetSystemMetrics(1)
-    if FULLSCREEN and (gb.ow, gb.oh) == (scr_w, scr_h):
+    if fullscreen and (ow, oh) == (scr_w, scr_h):
         ov.place(0, 0)
     else:
-        ov.place((scr_w - gb.ow) // 2, scr_h - gb.oh - 4)
+        ov.place((scr_w - ow) // 2, scr_h - oh - 4)
     ov.show(True)
+    return ov
+
+
+def main():
+    cfg = load_config()
+    fullscreen = _truthy(os.environ.get("PET_FULLSCREEN", cfg.get("fullscreen")), True)
+    hud_mask = _truthy(os.environ.get("PET_HUD", cfg.get("hud")), False)
+    key_override = (os.environ.get("PET_KEY") or cfg.get("key", "")).strip().lower()
+    log(f"config={cfg} fullscreen={fullscreen} hud={hud_mask} key={key_override or 'auto'}")
+
+    gb = GameGrabber()
+    ov = make_overlay(gb, fullscreen)
+    hotkey_ok = True
+
+    def register(win):
+        nonlocal hotkey_ok
+        hotkey_ok = True
+        for ident, vk in HOTKEYS:
+            if not win.register_hotkey(ident, vk, MOD_CTRL | MOD_SHIFT | MOD_NOREPEAT):
+                hotkey_ok = False
 
     gb.grab()
-    _state["key"] = os.environ.get("PET_KEY", "").strip().lower() or detect_key(gb.arr)
+    if key_override in ("green", "magenta", "cyan"):
+        _state["key"] = key_override
+    else:
+        _state["key"] = detect_key(gb.arr)
     log(f"start game={gb.hwnd} {gb.w}x{gb.h} overlay={gb.ow}x{gb.oh} "
-        f"fullscreen={FULLSCREEN} key={_state['key']}")
+        f"fullscreen={fullscreen} key={_state['key']}")
 
     armed, hidden, running = False, False, True
-    hotkey_ok = True
-    for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
-        if not ov.register_hotkey(ident, vk, MOD_CTRL | MOD_SHIFT | MOD_NOREPEAT):
-            hotkey_ok = False
-    log(f"hotkeys registered={hotkey_ok}")
+    bounds, scratch = [], []
+
+    def rebuild_buffers():
+        nonlocal bounds, scratch
+        bounds = [(gb.oh * i // NTHREADS, gb.oh * (i + 1) // NTHREADS) for i in range(NTHREADS)]
+        scratch = [np.empty((b - a, gb.ow), np.uint8) for a, b in bounds]
+
+    rebuild_buffers()
 
     def toggle(ident: int):
-        nonlocal armed, hidden, running
+        nonlocal armed, hidden, running, ov, fullscreen
         if ident == 1:
             armed = not armed
             if armed:
@@ -292,14 +340,23 @@ def main():
         elif ident == 2:
             hidden = not hidden
             ov.show(not hidden)
+        elif ident == 4:
+            fullscreen = not fullscreen
+            old = ov
+            ov = make_overlay(gb, fullscreen)
+            old.destroy()
+            ov.on_hotkey = toggle
+            register(ov)
+            rebuild_buffers()
+            gb.grab()
+            ov.present_dib()
+            log(f"mode fullscreen={fullscreen} overlay={gb.ow}x{gb.oh} hotkeys={hotkey_ok}")
         else:
             running = False
 
     ov.on_hotkey = toggle
-
-    # per-thread scratch buffers for the keyer
-    bounds = [(gb.oh * i // NTHREADS, gb.oh * (i + 1) // NTHREADS) for i in range(NTHREADS)]
-    scratch = [np.empty((b - a, gb.ow), np.uint8) for a, b in bounds]
+    register(ov)
+    log(f"hotkeys registered={hotkey_ok}")
 
     def run_keying():
         threads = []
@@ -320,7 +377,7 @@ def main():
         if not hotkey_ok:
             ctrl = bool(USER32.GetAsyncKeyState(0x11) & 0x8000)
             shift = bool(USER32.GetAsyncKeyState(0x10) & 0x8000)
-            for ident, vk in ((1, 0x42), (2, 0x48), (3, 0x51)):
+            for ident, vk in HOTKEYS:
                 down = ctrl and shift and bool(USER32.GetAsyncKeyState(vk) & 0x8000)
                 if down and not prev.get(ident, False):
                     toggle(ident)
@@ -328,7 +385,7 @@ def main():
 
         arr = gb.grab()
         run_keying()
-        if HUD_MASK:
+        if hud_mask:
             arr[: int(gb.oh * 0.26)] = 0
             arr[gb.oh - int(gb.oh * 0.04):] = 0
         ov.present_dib()
